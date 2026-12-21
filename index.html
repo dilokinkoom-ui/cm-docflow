@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -520,6 +521,10 @@
               <button id="btnNewInspection" class="inline-flex items-center gap-1.5 px-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs sm:text-sm font-semibold transition shrink-0 tap-target">
                 <i data-lucide="plus" class="w-4 h-4"></i>
                 <span>สร้างใบตรวจห้อง</span>
+              </button>
+              <button id="btnExportDefectXlsx" class="inline-flex items-center gap-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition shrink-0 tap-target">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">ออกรายงาน Excel</span>
               </button>
               <button id="btnPrintDefect" class="inline-flex items-center gap-1.5 px-3 rounded-xl bg-navy-900 hover:bg-navy-800 text-white text-xs sm:text-sm font-semibold transition shrink-0 tap-target">
                 <i data-lucide="file-output" class="w-4 h-4"></i>
@@ -1134,6 +1139,10 @@
             <span>โลโก้บริษัท</span>
             <input id="inputCompanyLogoModal" type="file" accept="image/*" class="hidden" />
           </label>
+          <button type="button" id="btnDoExportXlsxModal" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-bold transition">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4"></i>
+            Excel (.xlsx)
+          </button>
           <button type="button" id="btnDoPrintReport" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amberx-500 hover:bg-amberx-600 text-navy-950 text-xs sm:text-sm font-bold transition">
             <i data-lucide="printer" class="w-4 h-4"></i>
             พิมพ์ / บันทึก PDF
@@ -2650,7 +2659,7 @@
     // Google Drive Sync via Google Apps Script Web App
     // =========================================================================
     const DRIVE_CFG_KEY = 'cm_docflow_drive_cfg_v1';
-    const DEFAULT_DRIVE_URL = '';
+    const DEFAULT_DRIVE_URL = 'https://script.google.com/macros/s/AKfycbxLCE3xNsIfrZYtJ8ZORFvDfeRo7r8IyuBRpSnaMLybMMwiYR0jmET7h9Oc368G2dvmvw/exec';
     let lastPickedFile = null;
 
     const APPS_SCRIPT_CODE = `// CM DocFlow - Google Drive Backend (Code.gs)
@@ -3475,6 +3484,374 @@ ${JSON.stringify(ctx)}
       }).join('');
     }
 
+    function renderAnnotatedFloorPlanDataUrl(floorPlanDataUrl, items, pageNumsSet) {
+      return new Promise((resolve) => {
+        if (!floorPlanDataUrl) { resolve(null); return; }
+        const img = new Image();
+        img.onload = () => {
+          const maxW = 1400;
+          const scale = img.width > maxW ? (maxW / img.width) : 1;
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+
+          // Draw numbered pins at exact pixel coordinates
+          items.forEach((item, idx) => {
+            if (typeof item.pinX !== 'number' || typeof item.pinY !== 'number') return;
+            const num = idx + 1;
+            const onPage = pageNumsSet.has(num);
+            const st = getDefectItemStatus(item);
+            const color = st === 'pass' ? '#10B981' : (st === 'fail' ? '#E11D48' : '#F59E0B');
+            const cx = (item.pinX / 100) * w;
+            const r = onPage ? Math.max(18, Math.round(w * 0.018)) : Math.max(13, Math.round(w * 0.013));
+            const cy = (item.pinY / 100) * h - r;
+
+            ctx.save();
+            ctx.globalAlpha = onPage ? 1.0 : 0.35;
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.lineWidth = Math.max(2, Math.round(r * 0.16));
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.stroke();
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = `bold ${Math.round(r * 1.0)}px Inter, "Noto Sans Thai", sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(num), cx, cy + 1);
+            ctx.restore();
+          });
+
+          try {
+            resolve({ dataUrl: canvas.toDataURL('image/png'), width: w, height: h });
+          } catch (e) {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = floorPlanDataUrl;
+      });
+    }
+
+    function dataUrlToBase64Ext(dataUrl) {
+      if (!dataUrl || typeof dataUrl !== 'string') return null;
+      const m = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+      if (!m) return null;
+      const ext = m[1].toLowerCase() === 'jpg' ? 'jpeg' : m[1].toLowerCase();
+      return { base64: m[2], extension: ext === 'webp' ? 'png' : ext };
+    }
+
+    async function exportDefectExcel() {
+      if (typeof ExcelJS === 'undefined') {
+        showToast('ไม่สามารถโหลดไลบรารี ExcelJS ได้ กรุณาเช็กการเชื่อมต่ออินเทอร์เน็ต');
+        return;
+      }
+      showToast('กำลังสร้างไฟล์ Excel (.xlsx) พร้อมรูปและแปลน...');
+      try {
+        const proj = getActiveProject();
+        const insp = getActiveInspection();
+        const res = calcRubricResult(insp.scores);
+        const ITEMS_PER_PAGE = 4;
+
+        const allItems = insp.items.map((item, idx) => ({ item, num: idx + 1 }));
+        const pages = [];
+        if (!allItems.length) pages.push([]);
+        else {
+          for (let i = 0; i < allItems.length; i += ITEMS_PER_PAGE) {
+            pages.push(allItems.slice(i, i + ITEMS_PER_PAGE));
+          }
+        }
+
+        const wb = new ExcelJS.Workbook();
+        wb.creator = 'CM DocFlow';
+        wb.created = new Date();
+
+        const thinBorder = {
+          top: { style: 'thin', color: { argb: 'FF475569' } },
+          left: { style: 'thin', color: { argb: 'FF475569' } },
+          bottom: { style: 'thin', color: { argb: 'FF475569' } },
+          right: { style: 'thin', color: { argb: 'FF475569' } }
+        };
+
+        const logoInfo = dataUrlToBase64Ext(state.companyLogoDataUrl);
+        let logoImgId = null;
+        if (logoInfo) {
+          logoImgId = wb.addImage({ base64: logoInfo.base64, extension: logoInfo.extension });
+        }
+
+        for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+          const pageEntries = pages[pIdx];
+          const isLast = pIdx === pages.length - 1;
+          const pageNumsSet = new Set(pageEntries.map(e => e.num));
+          const sheetName = pages.length === 1 ? 'Defect_Report' : `Page_${pIdx + 1}`;
+
+          const ws = wb.addWorksheet(sheetName, {
+            pageSetup: {
+              paperSize: 9, // A4
+              orientation: 'portrait',
+              fitToPage: true,
+              fitToWidth: 1,
+              fitToHeight: 1,
+              margins: { left: 0.35, right: 0.35, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 }
+            },
+            views: [{ showGridLines: false }]
+          });
+
+          // Column widths matching PDF proportion (7 cols: A..G)
+          ws.columns = [
+            { width: 7 },   // A: ลำดับ
+            { width: 20 },  // B: Before
+            { width: 34 },  // C: รายละเอียดงาน
+            { width: 20 },  // D: After
+            { width: 13 },  // E: ผู้รับเหมา
+            { width: 12 },  // F: ผู้ตรวจสอบ
+            { width: 15 }   // G: หมายเหตุ / โลโก้มุมขวาบน
+          ];
+
+          // --- Cyan Blue Header Banner (Rows 1-2) matching reference image ---
+          ws.mergeCells('A1:G2');
+          ws.getRow(1).height = 24;
+          ws.getRow(2).height = 22;
+          for (let r = 1; r <= 2; r++) {
+            for (let c = 1; c <= 7; c++) {
+              ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00A3E0' } };
+            }
+          }
+          const titleCell = ws.getCell('A1');
+          titleCell.value = `เอกสารตรวจสอบคุณภาพ
+โครงการ ${proj.name} (${proj.code})`;
+          titleCell.font = { name: 'Tahoma', size: 13, bold: true, color: { argb: 'FF020617' } };
+          titleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+
+          // Embed Company Logo in TOP-RIGHT corner if uploaded (blank blue if not)
+          if (logoImgId !== null) {
+            ws.getCell('G1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+            ws.getCell('G2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+            ws.mergeCells('G1:G2');
+            ws.addImage(logoImgId, {
+              tl: { col: 6.08, row: 0.12 },
+              ext: { width: 102, height: 50 },
+              editAs: 'oneCell'
+            });
+            // Keep title centered nicely across A1:F2 when logo exists
+            ws.unMergeCells('A1:G2');
+            ws.mergeCells('A1:F2');
+            const tc = ws.getCell('A1');
+            tc.value = `เอกสารตรวจสอบคุณภาพ
+โครงการ ${proj.name} (${proj.code})`;
+            tc.font = { name: 'Tahoma', size: 13, bold: true, color: { argb: 'FF020617' } };
+            tc.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+          }
+
+          ws.getRow(3).height = 6;
+
+          // --- Metadata Rows (Rows 4-5) ---
+          ws.getRow(4).height = 20;
+          ws.getRow(5).height = 20;
+          ws.mergeCells('A4:B4');
+          ws.mergeCells('C4:D4');
+          ws.mergeCells('E4:G4');
+          ws.mergeCells('A5:B5');
+          ws.mergeCells('C5:D5');
+          ws.mergeCells('E5:G5');
+
+          const metaCells = [
+            ['A4', `ROOM : ${insp.room || '-'}`],
+            ['C4', `ขนาด : ${insp.size || '-'} ตร.ม.`],
+            ['E4', `ผู้ตรวจสอบ : ${insp.inspector || '-'}`],
+            ['A5', `TYPE : ${insp.type || '-'}`],
+            ['C5', `วันที่ตรวจสอบ : ${insp.date || '-'}`],
+            ['E5', `ผลประเมิน : ${res.passed ? 'ผ่าน' : 'ไม่ผ่าน'} (${res.total}/100 คะแนน)`]
+          ];
+          metaCells.forEach(([addr, val]) => {
+            const cell = ws.getCell(addr);
+            cell.value = val;
+            cell.font = { name: 'Tahoma', size: 9.5, bold: addr === 'E5', color: { argb: addr === 'E5' ? (res.passed ? 'FF065F46' : 'FF9F1239') : 'FF0F172A' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+            if (addr === 'E5') {
+              cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: res.passed ? 'FFECFDF5' : 'FFFFF1F2' } };
+            }
+          });
+          for (let r = 4; r <= 5; r++) {
+            for (let c = 1; c <= 7; c++) ws.getCell(r, c).border = thinBorder;
+          }
+
+          ws.getRow(6).height = 6;
+
+          // --- Floor Plan with Numbered Pins (Rows 7-18) ---
+          const rangeLabel = pageEntries.length ? `ข้อที่ #${pageEntries[0].num}–#${pageEntries[pageEntries.length - 1].num}` : 'ไม่มีรายการ';
+          ws.mergeCells('A7:G7');
+          ws.getRow(7).height = 18;
+          const planTitle = ws.getCell('A7');
+          planTitle.value = `แปลนห้องและตำแหน่งมาร์คจุด (เน้นหมุดของหน้านี้: ${rangeLabel})   ● แดง=ไม่ผ่าน  ● ส้ม=รอตรวจ  ● เขียว=ผ่าน`;
+          planTitle.font = { name: 'Tahoma', size: 9, bold: true, color: { argb: 'FF0F2942' } };
+          planTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+          planTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+          for (let c = 1; c <= 7; c++) ws.getCell(7, c).border = thinBorder;
+
+          ws.mergeCells('A8:G18');
+          for (let r = 8; r <= 18; r++) {
+            ws.getRow(r).height = 20;
+            for (let c = 1; c <= 7; c++) {
+              ws.getCell(r, c).border = thinBorder;
+              ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+            }
+          }
+
+          if (insp.floorPlanDataUrl) {
+            const annotated = await renderAnnotatedFloorPlanDataUrl(insp.floorPlanDataUrl, insp.items, pageNumsSet);
+            if (annotated && annotated.dataUrl) {
+              const pInfo = dataUrlToBase64Ext(annotated.dataUrl);
+              if (pInfo) {
+                const planImgId = wb.addImage({ base64: pInfo.base64, extension: pInfo.extension });
+                // Fit nicely inside A8:G18 box (~820px wide x 285px high) preserving aspect ratio
+                const boxW = 790, boxH = 278;
+                const ratio = Math.min(boxW / annotated.width, boxH / annotated.height);
+                const drawW = Math.round(annotated.width * ratio);
+                const drawH = Math.round(annotated.height * ratio);
+                ws.addImage(planImgId, {
+                  tl: { col: 0.25, row: 7.15 },
+                  ext: { width: drawW, height: drawH },
+                  editAs: 'oneCell'
+                });
+              }
+            }
+          } else {
+            const emptyPlan = ws.getCell('A8');
+            emptyPlan.value = 'ยังไม่ได้แนบรูปแปลนห้อง';
+            emptyPlan.font = { name: 'Tahoma', size: 10, color: { argb: 'FF94A3B8' } };
+            emptyPlan.alignment = { vertical: 'middle', horizontal: 'center' };
+          }
+
+          ws.getRow(19).height = 6;
+
+          // --- Defect Table Header (Row 20) ---
+          const headers = ['ลำดับ', 'Before', 'รายละเอียดงาน', 'After', 'ผู้รับเหมา', 'ผู้ตรวจสอบ', 'หมายเหตุ'];
+          ws.getRow(20).height = 24;
+          headers.forEach((h, idx) => {
+            const cell = ws.getCell(20, idx + 1);
+            cell.value = h;
+            cell.font = { name: 'Tahoma', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F2942' } };
+            cell.alignment = { vertical: 'middle', horizontal: 'center' };
+            cell.border = thinBorder;
+          });
+
+          // --- Defect Table Rows (Row 21+) ---
+          let rowIdx = 21;
+          if (!pageEntries.length) {
+            ws.mergeCells(`A${rowIdx}:G${rowIdx}`);
+            ws.getRow(rowIdx).height = 40;
+            const c = ws.getCell(`A${rowIdx}`);
+            c.value = 'ไม่มีรายการ Defect';
+            c.alignment = { vertical: 'middle', horizontal: 'center' };
+            c.font = { name: 'Tahoma', size: 10, color: { argb: 'FF64748B' } };
+            for (let col = 1; col <= 7; col++) ws.getCell(rowIdx, col).border = thinBorder;
+            rowIdx++;
+          } else {
+            pageEntries.forEach(({ item, num }) => {
+              const r = ws.getRow(rowIdx);
+              r.height = 96; // generous space for Before/After photos
+
+              const chk = (val, target) => val === target ? '☑' : '☐';
+              const catPrefix = item.category ? `[${item.category}]
+` : '';
+              const detailText = `${catPrefix}${item.desc || '-'}
+
+ครั้งที่ 1: ${chk(item.round1, 'pass')} ผ่าน  ${chk(item.round1, 'fail')} ไม่ผ่าน
+ครั้งที่ 2: ${chk(item.round2, 'pass')} ผ่าน  ${chk(item.round2, 'fail')} ไม่ผ่าน`;
+
+              ws.getCell(rowIdx, 1).value = num;
+              ws.getCell(rowIdx, 1).alignment = { vertical: 'middle', horizontal: 'center' };
+              ws.getCell(rowIdx, 1).font = { name: 'Tahoma', size: 10, bold: true };
+
+              ws.getCell(rowIdx, 3).value = detailText;
+              ws.getCell(rowIdx, 3).alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+              ws.getCell(rowIdx, 3).font = { name: 'Tahoma', size: 9 };
+
+              ws.getCell(rowIdx, 5).value = item.contractor || '-';
+              ws.getCell(rowIdx, 5).alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+              ws.getCell(rowIdx, 5).font = { name: 'Tahoma', size: 9 };
+
+              ws.getCell(rowIdx, 6).value = item.inspector || insp.inspector || '-';
+              ws.getCell(rowIdx, 6).alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+              ws.getCell(rowIdx, 6).font = { name: 'Tahoma', size: 9 };
+
+              ws.getCell(rowIdx, 7).value = item.note || '';
+              ws.getCell(rowIdx, 7).alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+              ws.getCell(rowIdx, 7).font = { name: 'Tahoma', size: 9 };
+
+              for (let col = 1; col <= 7; col++) ws.getCell(rowIdx, col).border = thinBorder;
+
+              // Embed Before Photo in Column B
+              const bInfo = dataUrlToBase64Ext(item.beforePhoto);
+              if (bInfo) {
+                const bId = wb.addImage({ base64: bInfo.base64, extension: bInfo.extension });
+                ws.addImage(bId, {
+                  tl: { col: 1.06, row: rowIdx - 1 + 0.06 },
+                  ext: { width: 128, height: 112 },
+                  editAs: 'oneCell'
+                });
+              }
+
+              // Embed After Photo in Column D
+              const aInfo = dataUrlToBase64Ext(item.afterPhoto);
+              if (aInfo) {
+                const aId = wb.addImage({ base64: aInfo.base64, extension: aInfo.extension });
+                ws.addImage(aId, {
+                  tl: { col: 3.06, row: rowIdx - 1 + 0.06 },
+                  ext: { width: 128, height: 112 },
+                  editAs: 'oneCell'
+                });
+              }
+
+              rowIdx++;
+            });
+          }
+
+          // Signature Block on Last Sheet
+          if (isLast) {
+            rowIdx += 1;
+            ws.getRow(rowIdx).height = 28;
+            ws.mergeCells(`A${rowIdx}:B${rowIdx}`);
+            ws.mergeCells(`C${rowIdx}:D${rowIdx}`);
+            ws.mergeCells(`E${rowIdx}:G${rowIdx}`);
+            ws.getCell(`A${rowIdx}`).value = 'ลงชื่อ ...............................\nผู้ตรวจสอบ / CM';
+            ws.getCell(`C${rowIdx}`).value = 'ลงชื่อ ...............................\nผู้รับเหมา';
+            ws.getCell(`E${rowIdx}`).value = 'ลงชื่อ ...............................\nเจ้าของโครงการ / ผู้ตรวจรับ';
+            ['A', 'C', 'E'].forEach(col => {
+              const cell = ws.getCell(`${col}${rowIdx}`);
+              cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+              cell.font = { name: 'Tahoma', size: 9 };
+            });
+          }
+        }
+
+        const buffer = await wb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const safeRoom = (insp.room || 'Room').replace(/[^a-zA-Z0-9ก-ฮะ-์_-]/g, '_');
+        a.download = `${proj.code}_Defect_${safeRoom}_${todayISO()}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showToast('ส่งออกรายงาน Excel (.xlsx) เรียบร้อยแล้ว');
+      } catch (err) {
+        showToast('สร้างไฟล์ Excel ไม่สำเร็จ: ' + (err.message || err));
+      }
+    }
+
     function openDefectReportModal() {
       document.getElementById('defectReportContent').innerHTML = buildDefectReportHtml();
       document.getElementById('defectReportModal').classList.remove('hidden');
@@ -3676,6 +4053,8 @@ ${JSON.stringify(ctx)}
         showToast('สร้างใบตรวจห้องใหม่แล้ว');
       });
 
+      document.getElementById('btnExportDefectXlsx').addEventListener('click', exportDefectExcel);
+      document.getElementById('btnDoExportXlsxModal').addEventListener('click', exportDefectExcel);
       document.getElementById('btnPrintDefect').addEventListener('click', openDefectReportModal);
       document.getElementById('btnDoPrintReport').addEventListener('click', () => {
         window.print();
