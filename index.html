@@ -3617,7 +3617,6 @@ ${JSON.stringify(ctx)}
           ];
 
           // --- Cyan Blue Header Banner (Rows 1-2) matching reference image ---
-          ws.mergeCells('A1:G2');
           ws.getRow(1).height = 24;
           ws.getRow(2).height = 22;
           for (let r = 1; r <= 2; r++) {
@@ -3625,31 +3624,26 @@ ${JSON.stringify(ctx)}
               ws.getCell(r, c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF00A3E0' } };
             }
           }
-          const titleCell = ws.getCell('A1');
-          titleCell.value = `เอกสารตรวจสอบคุณภาพ
-โครงการ ${proj.name} (${proj.code})`;
-          titleCell.font = { name: 'Tahoma', size: 13, bold: true, color: { argb: 'FF020617' } };
-          titleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
 
-          // Embed Company Logo in TOP-RIGHT corner if uploaded (blank blue if not)
           if (logoImgId !== null) {
-            ws.getCell('G1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
-            ws.getCell('G2').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+            // Merge title across A1:F2 and logo box across G1:G2 cleanly (no double-merge)
+            ws.mergeCells('A1:F2');
             ws.mergeCells('G1:G2');
+            ws.getCell('G1').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
             ws.addImage(logoImgId, {
               tl: { col: 6.08, row: 0.12 },
               ext: { width: 102, height: 50 },
               editAs: 'oneCell'
             });
-            // Keep title centered nicely across A1:F2 when logo exists
-            ws.unMergeCells('A1:G2');
-            ws.mergeCells('A1:F2');
-            const tc = ws.getCell('A1');
-            tc.value = `เอกสารตรวจสอบคุณภาพ
-โครงการ ${proj.name} (${proj.code})`;
-            tc.font = { name: 'Tahoma', size: 13, bold: true, color: { argb: 'FF020617' } };
-            tc.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+          } else {
+            ws.mergeCells('A1:G2');
           }
+
+          const titleCell = ws.getCell('A1');
+          titleCell.value = `เอกสารตรวจสอบคุณภาพ
+โครงการ ${proj.name} (${proj.code})`;
+          titleCell.font = { name: 'Tahoma', size: 13, bold: true, color: { argb: 'FF020617' } };
+          titleCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
 
           ws.getRow(3).height = 6;
 
